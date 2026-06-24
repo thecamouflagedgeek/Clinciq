@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-
+const API_BASE = import.meta.env.VITE_API_BASE || '';
 const postJson = async (path, payload, signal) => {
   const response = await fetch(path, {
     method: 'POST',
@@ -71,7 +71,7 @@ export function useBackendDashboard({ status, queue, allPatients, selectedDate }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [JSON.stringify({ status, queue, allPatients, selectedDate })]
   );
-  return useBackendPost('/api/clinic/dashboard', payload);
+  return useBackendPost(`${API_BASE}/api/clinic/dashboard`, payload);
 }
 
 export function useBackendAnalytics({ allPatients, filters, medSort }) {
@@ -80,5 +80,5 @@ export function useBackendAnalytics({ allPatients, filters, medSort }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [JSON.stringify({ allPatients, filters, medSort })]
   );
-  return useBackendPost('/api/clinic/analytics', payload);
+  return useBackendPost(`${API_BASE}/api/clinic/analytics`, payload);
 }
