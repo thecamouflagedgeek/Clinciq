@@ -97,6 +97,7 @@ export default function App() {
         />
         <Route path="/display" element={<PatientDisplayPage />} />
         <Route path="/patient-display" element={<PatientDisplayPage />} />
+        <Route path="/waiting-room" element={<PatientDisplayPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </AuthProvider>

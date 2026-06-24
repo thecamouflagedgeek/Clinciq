@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import clinicInteriorImg from "../assets/clinic-interior.jpg";
 
 /* ── Design tokens ──────────────────────────────────────────── */
 const TEAL     = "#1BAB8B";
@@ -498,7 +499,7 @@ export default function LandingPage() {
             boxShadow: "0 4px 16px rgba(27,171,139,0.35)",
           }}>Q</div>
           <span style={{ fontWeight: 900, fontSize: 22, color: DARK, letterSpacing: -0.6 }}>
-            Clinic<span style={{ color: TEAL }}>Q</span>
+            Clinic<span style={{ color: TEAL }}>Que</span>
           </span>
         </div>
 
@@ -714,6 +715,9 @@ export default function LandingPage() {
             </div>
           </div>
         </div>
+
+        {/* Visit us — map + interior photo */}
+        <VisitUsBlock />
       </section>
 
       {/* ─── CTA BANNER ──────────────────────────────────────── */}
@@ -727,7 +731,7 @@ export default function LandingPage() {
       }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <div style={{ background: TEAL_G, borderRadius: 9, width: 30, height: 30, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 900, fontSize: 15 }}>Q</div>
-          <span style={{ fontWeight: 800, fontSize: 17, color: "#fff" }}>Clinic<span style={{ color: TEAL }}>Q</span></span>
+          <span style={{ fontWeight: 800, fontSize: 17, color: "#fff" }}>Clinic<span style={{ color: TEAL }}>Que</span></span>
           <span style={{ fontSize: 13, color: "rgba(255,255,255,0.3)", marginLeft: 12 }}>© 2026 · All rights reserved</span>
         </div>
         <div style={{ display: "flex", gap: 32 }}>
@@ -827,6 +831,134 @@ function LocationBlock() {
             <div style={{ fontSize: 13, fontWeight: 600, color: DARK }}>{time}</div>
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+function VisitUsBlock() {
+  const [ref, vis]   = useReveal(0.1);
+  const [mapHov, setMapHov]   = useState(false);
+  const [photoHov, setPhotoHov] = useState(false);
+
+  // Swap this query for the clinic's real address if it changes.
+  const mapQuery = encodeURIComponent("14 Maple St, Willow Creek");
+  const mapSrc   = `https://maps.google.com/maps?q=${mapQuery}&z=15&output=embed`;
+  const directionsHref = `https://www.google.com/maps/dir/?api=1&destination=${mapQuery}`;
+
+  return (
+    <div ref={ref} style={{
+      marginTop: 88,
+      opacity: vis ? 1 : 0,
+      transform: vis ? "translateY(0)" : "translateY(32px)",
+      transition: "opacity 0.7s ease, transform 0.7s ease",
+    }}>
+      <SectionLabel>Visit us</SectionLabel>
+      <h3 style={{ fontSize: 32, fontWeight: 900, color: DARK, letterSpacing: -1, margin: "8px 0 28px", lineHeight: 1.12 }}>
+        Find us on the map,<br />step inside before you arrive
+      </h3>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1.15fr 1fr", gap: 24 }}>
+
+        {/* Map card */}
+        <div
+          onMouseEnter={() => setMapHov(true)}
+          onMouseLeave={() => setMapHov(false)}
+          style={{
+            position: "relative", borderRadius: 24, overflow: "hidden",
+            border: `1.5px solid ${mapHov ? "rgba(27,171,139,0.28)" : BORDER}`,
+            boxShadow: mapHov ? "0 28px 72px rgba(27,171,139,0.16), 0 4px 16px rgba(0,0,0,0.05)" : "0 4px 20px rgba(13,27,42,0.06)",
+            transition: "border-color 0.3s, box-shadow 0.3s",
+            background: "#fff",
+          }}
+        >
+          <iframe
+            title="ClinicQue location map"
+            src={mapSrc}
+            width="100%"
+            height="340"
+            style={{ border: 0, display: "block", filter: "saturate(0.92)" }}
+            loading="lazy"
+            referrerPolicy="no-referrer-when-downgrade"
+          />
+
+          {/* Floating address chip over the map */}
+          <div style={{
+            position: "absolute", left: 18, bottom: 18,
+            display: "flex", alignItems: "center", gap: 12,
+            background: "rgba(13,27,42,0.92)", backdropFilter: "blur(6px)",
+            borderRadius: 14, padding: "12px 16px",
+            boxShadow: "0 12px 32px rgba(13,27,42,0.35)",
+          }}>
+            <div style={{
+              width: 36, height: 36, borderRadius: 10,
+              background: TEAL_G, flexShrink: 0,
+              display: "flex", alignItems: "center", justifyContent: "center", fontSize: 17,
+            }}>📍</div>
+            <div>
+              <div style={{ color: "#fff", fontWeight: 700, fontSize: 13.5 }}>14 Maple St, Willow Creek</div>
+              <a href={directionsHref} target="_blank" rel="noopener noreferrer" style={{
+                color: "#7FE3C9", fontSize: 11.5, fontWeight: 700, textDecoration: "none",
+                letterSpacing: 0.4, display: "inline-flex", alignItems: "center", gap: 4, marginTop: 2,
+              }}>
+                Get directions
+                <svg width="10" height="10" viewBox="0 0 14 14" fill="none"><path d="M2 7H12M7 2L12 7L7 12" stroke="#7FE3C9" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        {/* Interior photo card */}
+        <div
+          onMouseEnter={() => setPhotoHov(true)}
+          onMouseLeave={() => setPhotoHov(false)}
+          style={{
+            position: "relative", borderRadius: 24, overflow: "hidden",
+            border: `1.5px solid ${photoHov ? "rgba(27,171,139,0.28)" : BORDER}`,
+            boxShadow: photoHov ? "0 28px 72px rgba(27,171,139,0.16), 0 4px 16px rgba(0,0,0,0.05)" : "0 4px 20px rgba(13,27,42,0.06)",
+            transition: "border-color 0.3s, box-shadow 0.3s",
+            height: 340,
+          }}
+        >
+          <img
+  src={clinicInteriorImg}
+  alt="Inside the ClinicQue waiting lounge"
+  style={{
+    width: "100%", height: "100%", objectFit: "cover", display: "block",
+    transform: photoHov ? "scale(1.05)" : "scale(1)",
+    transition: "transform 0.5s cubic-bezier(.34,1.1,.64,1)",
+  }}
+  onError={(e) => {
+    e.currentTarget.onerror = null;
+    e.currentTarget.style.display = "none";
+    e.currentTarget.parentElement.classList.add("photo-fallback-active");
+  }}
+/>
+          {/* Fallback shown if the image fails to load */}
+          <div className="photo-fallback" style={{
+            position: "absolute", inset: 0,
+            display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10,
+            background: BG2, color: "#9AB",
+          }}>
+            <div style={{ fontSize: 34 }}>🏥</div>
+            <div style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: 0.3 }}>Interior photo coming soon</div>
+          </div>
+
+          {/* Gradient + label overlay */}
+          <div style={{
+            position: "absolute", inset: 0,
+            background: "linear-gradient(180deg, transparent 55%, rgba(13,27,42,0.55) 100%)",
+            pointerEvents: "none",
+          }}/>
+          <div style={{
+            position: "absolute", left: 18, bottom: 16,
+            color: "#fff", fontWeight: 700, fontSize: 13.5,
+            display: "flex", alignItems: "center", gap: 8,
+          }}>
+            <span style={{ width: 7, height: 7, borderRadius: "50%", background: TEAL, display: "inline-block" }}/>
+            Inside the lounge
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -971,6 +1103,9 @@ const globalCSS = `
     from { opacity: 0; transform: scale(0.9); }
     to   { opacity: 1; transform: scale(1); }
   }
+
+  .photo-fallback { opacity: 0; transition: opacity 0.2s; }
+  .photo-fallback-active .photo-fallback { opacity: 1; }
 
   .nav-link::after {
     content: '';

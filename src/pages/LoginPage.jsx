@@ -100,7 +100,7 @@ export default function LoginPage() {
         <header style={{ textAlign: "center", marginBottom: 32 }}>
           <div style={{ display: "inline-flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
             <div style={{ background: TEAL, borderRadius: 10, width: 36, height: 36, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontWeight: 900, fontSize: 18 }}>P</div>
-            <h1 style={{ fontWeight: 800, fontSize: 28, color: DARK, letterSpacing: -0.5, margin: 0 }}>Pulse<span style={{ color: TEAL }}>.</span></h1>
+            <h1 style={{ fontWeight: 800, fontSize: 28, color: DARK, letterSpacing: -0.5, margin: 0 }}>Clinque<span style={{ color: TEAL }}>.</span></h1>
           </div>
           <p style={{ fontSize: 13, color: "#667", fontWeight: 500, margin: 0 }}>
             Clinic Management Console · System Authorization
