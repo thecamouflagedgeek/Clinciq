@@ -1,34 +1,170 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { signOut } from 'firebase/auth';
 import { push, ref, remove, set, update } from 'firebase/database';
 import { auth, db } from '../lib/firebase';
 import { useNavigate } from 'react-router-dom';
 import { useClinicData, useClock, useToast } from '../lib/hooks';
-import { fmtT, realAvg, STATUS, tkn } from '../lib/utils';
- 
+import { useBackendDashboard } from '../lib/backend';
+import { fmtT, STATUS, tkn } from '../lib/utils';
+
+/* ── Design tokens ──────────────────────────────────────────────── */
+const TEAL   = '#1BAB8B';
+const TEAL_D = '#14896F';
+const TEAL_G = 'linear-gradient(135deg, #1BAB8B 0%, #14896F 100%)';
+const DARK   = '#0D1B2A';
+const AMBER  = '#D97706';
+
 const EMPTY_FORM = { name: '', age: '', gender: '', phone: '', blood: '', complaint: '', fee: '', payMode: 'Cash' };
- 
+
+/* ── Theme ─────────────────────────────────────────────────────── */
+function mkTheme(dark) {
+  return {
+    bg:         dark ? '#0D1B2A'                     : '#F4F7F6',
+    surface:    dark ? 'rgba(255,255,255,0.05)'      : '#ffffff',
+    surface2:   dark ? 'rgba(255,255,255,0.08)'      : '#F0F5F3',
+    text:       dark ? 'rgba(255,255,255,0.85)'      : '#111827',
+    muted:      dark ? 'rgba(255,255,255,0.38)'      : 'rgba(17,24,39,0.45)',
+    border:     dark ? 'rgba(255,255,255,0.07)'      : 'rgba(0,0,0,0.08)',
+    tealDim:    dark ? 'rgba(27,171,139,0.10)'       : 'rgba(27,171,139,0.08)',
+    topbar:     dark ? 'rgba(13,27,42,0.92)'         : 'rgba(244,247,246,0.95)',
+    inputBg:    dark ? 'rgba(0,0,0,0.18)'            : '#ffffff',
+    grid:       dark
+      ? 'radial-gradient(circle, rgba(27,171,139,0.04) 1px, transparent 1px)'
+      : 'radial-gradient(circle, rgba(0,0,0,0.05) 1px, transparent 1px)',
+    glow:       dark
+      ? 'radial-gradient(circle, rgba(27,171,139,0.07) 0%, transparent 70%)'
+      : 'none',
+    linkColor:  dark ? TEAL : '#0F6E56',
+    dropdownBg: dark ? '#172434' : '#ffffff',
+  };
+}
+
+/* ── Shared primitives ──────────────────────────────────────────── */
+const Card = ({ children, style = {}, accent = false, t }) => (
+  <div style={{
+    background: accent ? TEAL_G : t.surface,
+    border: `1px solid ${accent ? 'rgba(255,255,255,0.12)' : t.border}`,
+    borderRadius: 14,
+    padding: '20px 22px',
+    position: 'relative',
+    overflow: 'hidden',
+    transition: 'background 0.25s, border 0.25s',
+    ...style,
+  }}>
+    {children}
+  </div>
+);
+
+const Label = ({ children, style = {} }) => (
+  <div style={{
+    fontSize: 10, fontWeight: 700, letterSpacing: 1.4, textTransform: 'uppercase',
+    color: TEAL, marginBottom: 6, ...style,
+  }}>{children}</div>
+);
+
+const CardTitle = ({ children, style = {} }) => (
+  <div style={{ fontSize: 13, fontWeight: 600, color: 'inherit', marginBottom: 16, ...style }}>{children}</div>
+);
+
+const StatusBadge = ({ status }) => {
+  const map = {
+    [STATUS.CALLED]:     { label: 'Called',     bg: 'rgba(217,119,6,0.10)',    color: AMBER },
+    [STATUS.CONSULTING]: { label: 'Consulting', bg: 'rgba(27,171,139,0.10)',  color: TEAL  },
+    [STATUS.DONE]:       { label: 'Done',       bg: 'rgba(0,0,0,0.05)',        color: 'rgba(100,100,100,0.8)' },
+    [STATUS.ARCHIVED]:   { label: 'Archived',   bg: 'rgba(0,0,0,0.04)',        color: 'rgba(100,100,100,0.55)' },
+    [STATUS.WAITING]:    { label: 'Waiting',    bg: 'rgba(27,171,139,0.08)',   color: 'rgba(27,171,139,0.75)' },
+  };
+  const s = map[status] || { label: 'Waiting', bg: 'rgba(27,171,139,0.08)', color: 'rgba(27,171,139,0.75)' };
+  return (
+    <span style={{ background: s.bg, color: s.color, padding: '3px 9px', borderRadius: 50, fontSize: 10, fontWeight: 700, letterSpacing: 0.5 }}>
+      {s.label}
+    </span>
+  );
+};
+
+const PulseDot = ({ size = 7, color = TEAL }) => (
+  <span style={{ position: 'relative', display: 'inline-flex', width: size, height: size, flexShrink: 0 }}>
+    <span style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: color, opacity: 0.35, animation: 'pingAnim 2s ease-out infinite' }} />
+    <span style={{ position: 'relative', borderRadius: '50%', background: color, width: size, height: size }} />
+  </span>
+);
+
+/* ── Clock widget ───────────────────────────────────────────────── */
+function ClockWidget({ clock, selectedDate, onDateChange, t }) {
+  const now = new Date();
+  const dayNames = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return (
+    <div style={{
+      background: t.tealDim,
+      border: `1px solid rgba(27,171,139,0.18)`,
+      borderRadius: 14,
+      padding: '16px 18px',
+      marginBottom: 14,
+    }}>
+      <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: -1.5, color: TEAL, lineHeight: 1, fontVariantNumeric: 'tabular-nums', marginBottom: 4 }}>
+        {clock}
+      </div>
+      <div style={{ fontSize: 12, fontWeight: 500, color: t.text, marginBottom: 12, letterSpacing: 0.1, opacity: 0.7 }}>
+        {dayNames[now.getDay()]}, {monthNames[now.getMonth()]} {now.getDate()} {now.getFullYear()}
+      </div>
+      <div style={{ fontSize: 10, fontWeight: 700, color: t.muted, letterSpacing: 1.2, textTransform: 'uppercase', marginBottom: 5 }}>Viewing date</div>
+      <input
+        type="date"
+        value={(() => {
+          const d = new Date(selectedDate);
+          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        })()}
+        onChange={e => {
+          if (!e.target.value) return;
+          const [y, m, day] = e.target.value.split('-').map(Number);
+          const d = new Date(); d.setFullYear(y, m - 1, day); d.setHours(0,0,0,0);
+          onDateChange(d.getTime());
+        }}
+        style={{
+          width: '100%', padding: '7px 11px',
+          background: t.inputBg,
+          border: `1px solid ${t.border}`,
+          borderRadius: 9, color: t.text,
+          fontSize: 12, fontWeight: 500,
+          cursor: 'pointer', fontFamily: 'inherit', outline: 'none',
+        }}
+      />
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════════════════════════════
+   MAIN
+══════════════════════════════════════════════════════════════════ */
 export default function ReceptionistPage() {
-  const navigate  = useNavigate();
-  const clock     = useClock();
+  const navigate             = useNavigate();
+  const clock                = useClock();
   const { toast, showToast } = useToast();
   const { status, queue, allPatients } = useClinicData();
- 
-  const [form, setForm]       = useState(EMPTY_FORM);
-  const [activeTab, setTab]   = useState('overview');
 
-  const [searchQuery, setSearchQuery] = useState('');
+  const [form, setForm]                 = useState(EMPTY_FORM);
+  const [activeTab, setTab]             = useState('overview');
+  const [searchQuery, setSearchQuery]   = useState('');
   const [existingPatientId, setExistingPatientId] = useState(null);
   const [showDropdown, setShowDropdown] = useState(false);
+  const [formOpen, setFormOpen]         = useState(true);
+  const [isDark, setIsDark]             = useState(true);
+  const [selectedDate, setSelectedDate] = useState(() => {
+    const d = new Date(); d.setHours(0,0,0,0); return d.getTime();
+  });
 
+  const t = mkTheme(isDark);
+
+  /* ── Past patient search ── */
   const filteredPastPatients = useMemo(() => {
     if (!searchQuery.trim()) return [];
     const q = searchQuery.toLowerCase();
     return Object.entries(allPatients)
       .filter(([id, p]) => {
-        if (!p.name) return false;
+        if (!p || !p.name) return false;
         const matches = p.name.toLowerCase().includes(q) || (p.phone && p.phone.includes(q));
-        const inQueue = queue.some((qi) => qi.patientId === id);
+        const inQueue = queue.some(qi => qi.patientId === id);
         return matches && !inQueue && p.status !== STATUS.WAITING && p.status !== STATUS.CALLED && p.status !== STATUS.CONSULTING;
       })
       .slice(0, 5);
@@ -38,16 +174,7 @@ export default function ReceptionistPage() {
     setExistingPatientId(id);
     setSearchQuery('');
     setShowDropdown(false);
-    setForm({
-      name: p.name || '',
-      age: p.age || '',
-      gender: p.gender || '',
-      phone: p.phone || '',
-      blood: p.blood || '',
-      complaint: '',
-      fee: '',
-      payMode: 'Cash'
-    });
+    setForm({ name: p.name || '', age: p.age || '', gender: p.gender || '', phone: p.phone || '', blood: p.blood || '', complaint: '', fee: '', payMode: 'Cash' });
   }, []);
 
   const clearSelection = useCallback(() => {
@@ -55,430 +182,1039 @@ export default function ReceptionistPage() {
     setSearchQuery('');
     setForm(EMPTY_FORM);
   }, []);
- 
-  const ra = useMemo(() => realAvg(status.history, status.avgTime), [status.history, status.avgTime]);
- 
-  // ── All patients sorted by token ──────────────────────────────────────────
-  const entries = useMemo(() =>
-    Object.entries(allPatients)
-      .filter(([, p]) => p && typeof p === 'object')
-      .sort((a, b) => (a[1].token || 0) - (b[1].token || 0)),
-    [allPatients],
-  );
- 
-  const revenue = useMemo(() =>
-    entries.filter(([, p]) => p.paid).reduce((s, [, p]) => s + (p.fee || 0), 0),
-    [entries],
-  );
- 
-  const sparkMax = useMemo(() => Math.max(...(status.history || [1]), 1), [status.history]);
- 
-  // ── REGISTER patient → status: WAITING ───────────────────────────────────
+
+  /* ── Backend dashboard (optional enhancement) ── */
+  const { data: dashboard } = useBackendDashboard({ status, queue, allPatients, selectedDate });
+
+  /* ── Derive data DIRECTLY from Firebase — never rely solely on backend ── */
+  const selectedDateStart = selectedDate;
+  const selectedDateEnd   = selectedDate + 86400000; // +24h
+
+  // All patients added on the selected date
+  const todaysEntries = useMemo(() => {
+    const entries = Object.entries(allPatients).filter(([, p]) => {
+      if (!p || !p.addedAt) return false;
+      return p.addedAt >= selectedDateStart && p.addedAt < selectedDateEnd;
+    });
+    // Sort oldest first
+    entries.sort((a, b) => a[1].addedAt - b[1].addedAt);
+    return entries;
+  }, [allPatients, selectedDateStart, selectedDateEnd]);
+
+  // Archived sessions for the selected date (from status.done)
+  const todaysDone = useMemo(() => {
+    const done = status.done || [];
+    return done.filter(d => d.time >= selectedDateStart && d.time < selectedDateEnd);
+  }, [status.done, selectedDateStart, selectedDateEnd]);
+
+  // Revenue: sum of fees for paid patients today
+  const revenue = useMemo(() => {
+    return todaysEntries
+      .filter(([, p]) => p.paid)
+      .reduce((sum, [, p]) => sum + (parseInt(p.fee, 10) || 0), 0);
+  }, [todaysEntries]);
+
+  // Called patient awaiting entry
+  const calledEntry = useMemo(() => {
+    const entry = Object.entries(allPatients).find(([, p]) => p.status === STATUS.CALLED);
+    return entry || null;
+  }, [allPatients]);
+
+  // Real average time
+  const ra       = dashboard?.realAvg ?? status.avgTime ?? 7;
+  const history  = status.history || [];
+  const sparkMax = history.length > 0 ? Math.max(...history) : 1;
+
+  /* ── CRUD ── */
   const addPatient = useCallback(async () => {
     if (!form.name.trim()) { showToast('Name is required', 'warn'); return; }
     const token = status.nextToken;
     const patientData = {
-      name:      form.name.trim(),
-      token,
-      age:       form.age       || '',
-      gender:    form.gender    || '',
-      phone:     form.phone.trim() || '',
-      blood:     form.blood     || '',
-      complaint: form.complaint.trim() || '',
-      fee:       parseInt(form.fee, 10) || 0,
-      payMode:   form.payMode   || 'Cash',
-      paid:      false,
-      addedAt:   Date.now(),
-      // ── state machine ──
-      status:    STATUS.WAITING,
-      consulting: false,
-      done:      false,
-      archived:  false,
+      name: form.name.trim(), token,
+      age: form.age || '', gender: form.gender || '', phone: form.phone.trim() || '',
+      blood: form.blood || '', complaint: form.complaint.trim() || '',
+      fee: parseInt(form.fee, 10) || 0, payMode: form.payMode || 'Cash',
+      paid: false, addedAt: Date.now(), status: STATUS.WAITING,
+      consulting: false, done: false, archived: false,
     };
-    
     let patientId = existingPatientId;
     if (patientId) {
-      // Clear out the previous visit's consultation details
-      patientData.diagnosis = null;
-      patientData.medicines = null;
-      patientData.rxNotes   = null;
-      patientData.followup  = null;
-      patientData.vitals    = null;
+      patientData.diagnosis = null; patientData.medicines = null;
+      patientData.rxNotes = null; patientData.followup = null; patientData.vitals = null;
       await update(ref(db, `clinic/patients/${patientId}`), patientData);
     } else {
       const newRef = push(ref(db, 'clinic/patients'));
       patientId = newRef.key;
       await set(newRef, patientData);
     }
-    
     await push(ref(db, 'clinic/queue'), { token, name: patientData.name, patientId, addedAt: Date.now() });
     await update(ref(db, 'clinic/status'), { nextToken: token + 1 });
-    
-    setForm(EMPTY_FORM);
-    setSearchQuery('');
-    setExistingPatientId(null);
+    setForm(EMPTY_FORM); setSearchQuery(''); setExistingPatientId(null);
     showToast(`${tkn(token)} — ${patientData.name} added`);
   }, [form, status.nextToken, existingPatientId, showToast]);
- 
-  // ── ALLOW ENTRY → status: CONSULTING ─────────────────────────────────────
-  // Only available when patient is CALLED (doctor summoned them)
+
   const allowEntry = useCallback(async (patientId) => {
-    await update(ref(db, `clinic/patients/${patientId}`), {
-      status:     STATUS.CONSULTING,
-      consulting: true,
-    });
+    await update(ref(db, `clinic/patients/${patientId}`), { status: STATUS.CONSULTING, consulting: true });
     showToast('Patient admitted — consultation started');
   }, [showToast]);
- 
-  // ── COLLECT PAYMENT ───────────────────────────────────────────────────────
+
   const markPaid = useCallback(async (patientId) => {
     await update(ref(db, `clinic/patients/${patientId}`), { paid: true, paidAt: Date.now() });
-    showToast('Payment recorded ✓');
+    showToast('Payment recorded');
   }, [showToast]);
- 
-  // ── ARCHIVE SESSION → status: ARCHIVED, update stats ─────────────────────
-  // Only available when patient is DONE (doctor completed)
+
   const archiveSession = useCallback(async (patientId, patient) => {
     const now = Date.now();
-    const duration = patient.consultedAt
-      ? Math.max(1, Math.round((now - patient.consultedAt) / 60000))
-      : status.avgTime;
+    const duration = patient.consultedAt ? Math.max(1, Math.round((now - patient.consultedAt) / 60000)) : status.avgTime;
     const newHistory = [...(status.history || []).slice(-9), duration];
-    const newAvg     = Math.round(newHistory.reduce((a, b) => a + b, 0) / newHistory.length);
-    const newDone    = [...(status.done || []), { token: patient.token, name: patient.name, duration, time: now }];
- 
-    await update(ref(db, `clinic/patients/${patientId}`), {
-      status:   STATUS.ARCHIVED,
-      archived: true,
-    });
-    await update(ref(db, 'clinic/status'), {
-      done:      newDone,
-      history:   newHistory,
-      avgTime:   newAvg,
-      seenCount: (status.seenCount || 0) + 1,
-    });
+    const newAvg = Math.round(newHistory.reduce((a, b) => a + b, 0) / newHistory.length);
+    const newDone = [...(status.done || []), { token: patient.token, name: patient.name, duration, time: now }];
+    await update(ref(db, `clinic/patients/${patientId}`), { status: STATUS.ARCHIVED, archived: true });
+    await update(ref(db, 'clinic/status'), { done: newDone, history: newHistory, avgTime: newAvg, seenCount: (status.seenCount || 0) + 1 });
     showToast(`Session archived — ${tkn(patient.token)} ${patient.name}`);
   }, [status, showToast]);
- 
-  // ── Remove from queue (cancel) ────────────────────────────────────────────
+
   const removeFromQueue = useCallback(async (queueId, patientId) => {
     await remove(ref(db, `clinic/queue/${queueId}`));
-    if (patientId) {
-      await update(ref(db, `clinic/patients/${patientId}`), { status: STATUS.ARCHIVED, archived: true });
-    }
+    if (patientId) await update(ref(db, `clinic/patients/${patientId}`), { status: STATUS.ARCHIVED, archived: true });
     showToast('Patient removed', 'warn');
   }, [showToast]);
- 
+
   const updateAvg = useCallback(async (v) => {
     await update(ref(db, 'clinic/status'), { avgTime: parseInt(v, 10) });
   }, []);
- 
+
   const doLogout = useCallback(async () => { await signOut(auth); navigate('/login'); }, [navigate]);
- 
-  // ── Status label helper ───────────────────────────────────────────────────
-  const statusLabel = (p) => {
-    switch (p.status) {
-      case STATUS.CALLED:     return { text: 'Called',      css: 'called' };
-      case STATUS.CONSULTING: return { text: 'Consulting',  css: 'consulting' };
-      case STATUS.DONE:       return { text: 'Done',        css: 'done' };
-      case STATUS.ARCHIVED:   return { text: 'Archived',    css: 'archived' };
-      default:                return { text: 'Waiting',     css: 'waiting' };
-    }
+
+  /* ── Input styles ── */
+  const inputSx = {
+    width: '100%', padding: '9px 12px', borderRadius: 9, fontSize: 12,
+    fontFamily: 'inherit',
+    background: t.inputBg,
+    border: `1px solid ${t.border}`,
+    color: t.text,
+    outline: 'none',
+    transition: 'border 0.2s, background 0.25s',
   };
- 
+  const selectSx = { ...inputSx, cursor: 'pointer', appearance: 'none' };
+
+  /* ── Stat tiles ── */
+  const paidCount    = todaysEntries.filter(([, p]) => p.paid).length;
+  const pendingCount = todaysEntries.filter(([, p]) => !p.paid).length;
+  const estimatedWait = queue.length > 0 ? queue.length * ra : 0;
+
+  const statTiles = [
+    { label: 'Seen today',   val: todaysDone.length,                           color: TEAL   },
+    { label: 'In queue',     val: queue.length,                                 color: t.text },
+    { label: 'Est. wait',    val: estimatedWait > 0 ? `${estimatedWait}m` : '—', color: AMBER },
+    { label: 'Revenue today', val: `₹${revenue}`,                              color: t.text },
+  ];
+
+  /* ── Sparkline bar height ── */
+  const SPARK_H = 28;
+  const barHeight = (v) => {
+    if (!sparkMax || sparkMax === 0) return 3;
+    return Math.max(3, Math.round((v / sparkMax) * SPARK_H));
+  };
+
+  /* ── Close dropdown on outside click ── */
+  useEffect(() => {
+    const handler = () => setShowDropdown(false);
+    document.addEventListener('click', handler);
+    return () => document.removeEventListener('click', handler);
+  }, []);
+
   return (
-    <div className="page-shell receptionist-page">
-      <header className="topbar">
-        <div className="topbar-logo">Clinic<span>Q</span></div>
-        <div className="topbar-role">Receptionist</div>
-        <div className="topbar-right">
-          <div className="live-badge"><div className="live-dot" /></div>
-          <div className="topbar-clock">{clock}</div>
-          <a href="/patient-display" target="_blank" className="topbar-link">↗ Display</a>
-          <button className="logout-btn" type="button" onClick={doLogout}>Sign out</button>
+    <div style={{
+      minHeight: '100vh',
+      background: t.bg,
+      fontFamily: "'Inter', -apple-system, sans-serif",
+      color: t.text,
+      position: 'relative',
+      transition: 'background 0.25s, color 0.25s',
+    }}>
+      <style>{globalCSS(isDark, t)}</style>
+
+      {/* Dot-grid background */}
+      <div style={{
+        position: 'fixed', inset: 0, pointerEvents: 'none', zIndex: 0,
+        backgroundImage: t.grid, backgroundSize: '28px 28px',
+      }} />
+
+      {/* Ambient glow (dark mode only) */}
+      {isDark && (
+        <div style={{
+          position: 'fixed', top: -160, left: -160, width: 480, height: 480,
+          borderRadius: '50%', background: t.glow,
+          pointerEvents: 'none', zIndex: 0,
+        }} />
+      )}
+
+      {/* ── TOPBAR ── */}
+      <header style={{
+        position: 'sticky', top: 0, zIndex: 50,
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        padding: '0 24px', height: 54,
+        background: t.topbar,
+        backdropFilter: 'blur(18px)',
+        WebkitBackdropFilter: 'blur(18px)',
+        borderBottom: `1px solid ${t.border}`,
+        transition: 'background 0.25s',
+        gap: 12,
+      }}>
+        {/* Logo */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+          <div style={{
+            background: TEAL_G, borderRadius: 9,
+            width: 32, height: 32,
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            color: '#fff', fontWeight: 800, fontSize: 15,
+          }}>Q</div>
+          <span style={{ fontWeight: 800, fontSize: 17, letterSpacing: -0.4 }}>
+            Clinic<span style={{ color: TEAL }}>Q</span>
+          </span>
+        </div>
+
+        {/* Role pill */}
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: 7,
+          background: t.tealDim,
+          border: `1px solid rgba(27,171,139,0.18)`,
+          borderRadius: 50, padding: '5px 14px',
+        }}>
+          <PulseDot size={6} />
+          <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: 1.1, color: TEAL, textTransform: 'uppercase' }}>
+            Receptionist
+          </span>
+        </div>
+
+        <div className="cq-topbar-right">
+          <TopbarBtn icon="ti-chart-bar" label="Analytics" onClick={() => navigate('/analytics')} t={t} />
+          <a href="/patient-display" target="_blank" className="cq-topbar-display" style={{
+            fontSize: 11, fontWeight: 600, color: TEAL, textDecoration: 'none',
+            display: 'flex', alignItems: 'center', gap: 5,
+            padding: '6px 13px', borderRadius: 50,
+            border: `1px solid rgba(27,171,139,0.20)`,
+            background: t.tealDim,
+            transition: 'background 0.2s',
+          }}
+            onMouseEnter={e => e.currentTarget.style.background = 'rgba(27,171,139,0.16)'}
+            onMouseLeave={e => e.currentTarget.style.background = t.tealDim}
+          >
+            <i className="ti ti-external-link" style={{ fontSize: 13 }} aria-hidden="true" /> Display
+          </a>
+
+          {/* Dark/light toggle */}
+          <button
+            type="button"
+            onClick={() => setIsDark(d => !d)}
+            title={isDark ? 'Light mode' : 'Dark mode'}
+            style={{
+              width: 48, height: 25, borderRadius: 50,
+              border: `1px solid ${t.border}`,
+              background: isDark ? 'rgba(27,171,139,0.10)' : 'rgba(0,0,0,0.06)',
+              cursor: 'pointer', position: 'relative',
+              transition: 'all 0.25s', padding: 0, flexShrink: 0,
+            }}
+          >
+            <i className="ti ti-sun" style={{ position: 'absolute', left: 5, top: '50%', transform: 'translateY(-50%)', fontSize: 11, color: TEAL, opacity: isDark ? 0.3 : 1, transition: 'opacity 0.25s' }} aria-hidden="true" />
+            <i className="ti ti-moon" style={{ position: 'absolute', right: 5, top: '50%', transform: 'translateY(-50%)', fontSize: 10, color: TEAL, opacity: isDark ? 1 : 0.3, transition: 'opacity 0.25s' }} aria-hidden="true" />
+            <span style={{
+              position: 'absolute', top: 3, width: 17, height: 17, borderRadius: '50%',
+              background: TEAL, transition: 'left 0.25s cubic-bezier(.4,0,.2,1)',
+              left: isDark ? 26 : 3,
+            }} />
+          </button>
+
+          <button onClick={doLogout} type="button" style={{
+            background: 'none',
+            border: `1px solid ${t.border}`,
+            borderRadius: 50,
+            color: t.muted,
+            fontSize: 11, fontWeight: 600,
+            padding: '5px 14px', cursor: 'pointer',
+            transition: 'all 0.2s', fontFamily: 'inherit',
+          }}
+            onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(220,50,50,0.35)'; e.currentTarget.style.color = '#e05555'; }}
+            onMouseLeave={e => { e.currentTarget.style.borderColor = t.border; e.currentTarget.style.color = t.muted; }}
+          >
+            Sign out
+          </button>
         </div>
       </header>
- 
-      <div className="layout">
-        {/* ── LEFT ── */}
-        <div className="left-panel">
- 
-          {/* Current status banner */}
-          <div className="card current-card">
-            <div className="card-title" style={{ color: 'rgba(255,255,255,.6)' }}>Now with doctor</div>
-            <div className="current-num">
-              {status.currentToken !== null ? tkn(status.currentToken) : '—'}
-            </div>
-            <div className="current-name">{status.currentName || 'No patient called yet'}</div>
-            {status.currentSince && (
-              <div className="current-since">Since {fmtT(status.currentSince)}</div>
-            )}
-            {/* Allow Entry button — shown when a patient is CALLED but not yet CONSULTING */}
-            {(() => {
-              const calledEntry = entries.find(([, p]) => p.status === STATUS.CALLED);
-              if (!calledEntry) return null;
-              const [id, p] = calledEntry;
-              return (
-                <button className="allow-entry-btn" type="button" onClick={() => allowEntry(id)}>
-                  ✅ Allow entry — {tkn(p.token)} {p.name}
-                </button>
-              );
-            })()}
-          </div>
- 
-          {/* Register patient */}
-          <div className="card">
-            <div className="card-title">Register patient</div>
-            
-            <div className="search-past-patient" style={{ position: 'relative', marginBottom: 16 }}>
-              <input 
-                type="text" 
-                placeholder="🔍 Search past patient by name or phone..."
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setShowDropdown(true);
-                }}
-                onFocus={() => setShowDropdown(true)}
-                style={{ width: '100%', padding: '10px 14px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.1)', background: 'rgba(0,0,0,0.2)', color: '#fff', fontSize: 14 }}
-              />
-              {showDropdown && filteredPastPatients.length > 0 && (
-                <div className="dropdown-menu" style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#2A2D35', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, marginTop: 4, zIndex: 10, boxShadow: '0 4px 12px rgba(0,0,0,0.3)', overflow: 'hidden' }}>
-                  {filteredPastPatients.map(([id, p]) => (
-                    <div key={id} 
-                      style={{ padding: '10px 14px', cursor: 'pointer', borderBottom: '1px solid rgba(255,255,255,0.05)' }}
-                      onClick={() => selectPastPatient(id, p)}>
-                      <div style={{ fontWeight: 500, fontSize: 14 }}>{p.name}</div>
-                      <div style={{ fontSize: 12, opacity: 0.6, marginTop: 2 }}>{p.phone || 'No phone'} · {p.age ? `${p.age}y` : ''} {p.gender ? `· ${p.gender}` : ''}</div>
-                    </div>
-                  ))}
-                </div>
+
+      {/* ── 3-COLUMN BENTO ── */}
+      <div style={{ position: 'relative', zIndex: 1, padding: '20px 20px', maxWidth: 1440, margin: '0 auto' }}>
+        <div className="cq-bento">
+
+          {/* ════════════════════════════════
+              LEFT COLUMN
+          ════════════════════════════════ */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+
+            {/* Now consulting */}
+            <Card accent t={t} style={{ padding: '20px 22px' }}>
+              <div style={{ position: 'absolute', top: -40, right: -40, width: 130, height: 130, borderRadius: '50%', background: 'rgba(255,255,255,0.05)', pointerEvents: 'none' }} />
+              <Label style={{ color: 'rgba(255,255,255,0.55)' }}>Now with doctor</Label>
+              <div style={{ fontSize: 44, fontWeight: 900, letterSpacing: -2, lineHeight: 1, color: '#fff', marginBottom: 3 }}>
+                {status.currentToken !== null ? tkn(status.currentToken) : '—'}
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 600, color: 'rgba(255,255,255,0.85)', marginBottom: 2 }}>
+                {status.currentName || 'No patient called yet'}
+              </div>
+              {status.currentSince && (
+                <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', marginTop: 2 }}>Since {fmtT(status.currentSince)}</div>
               )}
-            </div>
+              {calledEntry && (
+                <button
+                  type="button"
+                  onClick={() => allowEntry(calledEntry[0])}
+                  style={{
+                    marginTop: 14, width: '100%', padding: '10px 0',
+                    background: 'rgba(255,255,255,0.14)', border: '1px solid rgba(255,255,255,0.22)',
+                    borderRadius: 10, color: '#fff', fontWeight: 600, fontSize: 12,
+                    cursor: 'pointer', fontFamily: 'inherit', transition: 'background 0.2s',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7,
+                  }}
+                  onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.22)'}
+                  onMouseLeave={e => e.currentTarget.style.background = 'rgba(255,255,255,0.14)'}
+                >
+                  <i className="ti ti-user-check" style={{ fontSize: 14 }} aria-hidden="true" />
+                  Allow entry — {tkn(calledEntry[1].token)} {calledEntry[1].name}
+                </button>
+              )}
+            </Card>
 
-            {existingPatientId && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'rgba(29, 158, 117, 0.1)', border: '1px solid rgba(29, 158, 117, 0.3)', padding: '10px 14px', borderRadius: 8, marginBottom: 16 }}>
-                <span style={{ fontSize: 13, color: '#5DCAA5' }}>✓ Revisit mode active for <b style={{ color: '#fff' }}>{form.name}</b></span>
-                <button type="button" onClick={clearSelection} style={{ background: 'none', border: 'none', color: '#EF9F27', cursor: 'pointer', fontSize: 13, padding: 0 }}>Cancel</button>
+            {/* Register patient */}
+            <Card t={t}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                <CardTitle style={{ marginBottom: 0 }}>Register patient</CardTitle>
+                <button
+                  type="button"
+                  onClick={() => setFormOpen(o => !o)}
+                  style={{
+                    background: t.surface2, border: `1px solid ${t.border}`,
+                    borderRadius: 7, color: t.muted, fontSize: 10,
+                    padding: '3px 9px', cursor: 'pointer', fontFamily: 'inherit',
+                  }}
+                >{formOpen ? 'Hide' : 'Show'}</button>
               </div>
-            )}
 
-            <div className="form-grid">
-              <div className="field form-full">
-                <label>Full name *</label>
-                <input value={form.name} placeholder="e.g. Priya Nair"
-                  onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-                  onKeyDown={(e) => e.key === 'Enter' && addPatient()} />
-              </div>
-              <div className="field">
-                <label>Age</label>
-                <input type="number" value={form.age} placeholder="25" min="0" max="130"
-                  onChange={(e) => setForm((f) => ({ ...f, age: e.target.value }))} />
-              </div>
-              <div className="field">
-                <label>Gender</label>
-                <select value={form.gender} onChange={(e) => setForm((f) => ({ ...f, gender: e.target.value }))}>
-                  <option value="">Select</option>
-                  <option>Male</option><option>Female</option><option>Other</option>
-                </select>
-              </div>
-              <div className="field">
-                <label>Phone</label>
-                <input value={form.phone} placeholder="98765 43210"
-                  onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
-              </div>
-              <div className="field">
-                <label>Blood group</label>
-                <select value={form.blood} onChange={(e) => setForm((f) => ({ ...f, blood: e.target.value }))}>
-                  <option value="">Unknown</option>
-                  {['A+','A-','B+','B-','O+','O-','AB+','AB-'].map((g) => <option key={g}>{g}</option>)}
-                </select>
-              </div>
-              <div className="field form-full">
-                <label>Chief complaint</label>
-                <textarea rows="2" value={form.complaint} placeholder="e.g. Fever and cough since 2 days"
-                  onChange={(e) => setForm((f) => ({ ...f, complaint: e.target.value }))} />
-              </div>
-              <div className="field">
-                <label>Fee (₹)</label>
-                <input type="number" value={form.fee} placeholder="300" min="0"
-                  onChange={(e) => setForm((f) => ({ ...f, fee: e.target.value }))} />
-              </div>
-              <div className="field">
-                <label>Mode</label>
-                <select value={form.payMode} onChange={(e) => setForm((f) => ({ ...f, payMode: e.target.value }))}>
-                  <option>Cash</option><option>UPI</option><option>Card</option>
-                </select>
-              </div>
-            </div>
-            <button className="add-patient-btn" type="button" onClick={addPatient}>＋ Add to queue</button>
-          </div>
- 
-          {/* Avg time */}
-          <div className="card">
-            <div className="card-title">Consultation time</div>
-            <div className="slider-row">
-              <label>Baseline</label>
-              <input type="range" min="2" max="30" step="1" value={status.avgTime}
-                onChange={(e) => updateAvg(e.target.value)} />
-              <span className="slider-val">{status.avgTime} min</span>
-            </div>
-            <div className="spark-row">
-              <div className="spark-meta">
-                <span className="spark-label">Last 10 sessions</span>
-                <span className="real-pill">Real avg: {ra} min</span>
-              </div>
-              <div className="spark">
-                {status.history.map((v, i) => (
-                  <div key={i}
-                    className={`sbar${i === status.history.length - 1 ? ' latest' : ''}`}
-                    style={{ height: Math.max(3, Math.round((v / sparkMax) * 24)) }}
-                    title={`${v}min`} />
-                ))}
-              </div>
-            </div>
-          </div>
- 
-          {/* Queue */}
-          <div className="card">
-            <div className="queue-header">
-              <div className="card-title" style={{ marginBottom: 0 }}>Waiting queue</div>
-              <div className="q-badge">{queue.length} waiting</div>
-            </div>
-            {queue.length ? queue.map((p, i) => {
-              const pat = allPatients[p.patientId] || {};
-              return (
-                <div key={p.id} className={`q-item${i === 0 ? ' next' : ''}`}>
-                  <div className="token-circle">{tkn(p.token)}</div>
-                  <div className="q-info">
-                    <div className="q-name">{p.name}</div>
-                    <div className="q-meta">
-                      {i === 0 && <span className="next-pill">NEXT</span>}
-                      {pat.age && <span className="age-pill">{pat.age}y {pat.gender || ''}</span>}
-                      ~{(i + 1) * ra}min · {pat.complaint || 'No complaint'}
+              {formOpen && (
+                <>
+                  {/* Search past patient */}
+                  <div style={{ position: 'relative', marginBottom: 10 }} onClick={e => e.stopPropagation()}>
+                    <div style={{ position: 'relative' }}>
+                      <i className="ti ti-search" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 13, color: t.muted, pointerEvents: 'none' }} aria-hidden="true" />
+                      <input
+                        type="text"
+                        placeholder="Search past patient"
+                        value={searchQuery}
+                        onChange={e => { setSearchQuery(e.target.value); setShowDropdown(true); }}
+                        onFocus={() => setShowDropdown(true)}
+                        style={{ ...inputSx, paddingLeft: 30 }}
+                      />
+                    </div>
+                    {showDropdown && filteredPastPatients.length > 0 && (
+                      <div style={{
+                        position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 3, zIndex: 30,
+                        background: t.dropdownBg,
+                        border: `1px solid ${t.border}`,
+                        borderRadius: 11, overflow: 'hidden',
+                        boxShadow: '0 8px 32px rgba(0,0,0,0.18)',
+                      }}>
+                        {filteredPastPatients.map(([id, p]) => (
+                          <div
+                            key={id}
+                            onClick={() => selectPastPatient(id, p)}
+                            style={{ padding: '9px 13px', cursor: 'pointer', borderBottom: `1px solid ${t.border}`, transition: 'background 0.12s' }}
+                            onMouseEnter={e => e.currentTarget.style.background = t.surface2}
+                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                          >
+                            <div style={{ fontWeight: 600, fontSize: 12, color: t.text }}>{p.name}</div>
+                            <div style={{ fontSize: 10, color: t.muted, marginTop: 1 }}>{p.phone || 'No phone'} · {p.age ? `${p.age}y` : ''} {p.gender ? `· ${p.gender}` : ''}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {existingPatientId && (
+                    <div style={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                      background: 'rgba(27,171,139,0.07)', border: '1px solid rgba(27,171,139,0.20)',
+                      padding: '8px 12px', borderRadius: 9, marginBottom: 10,
+                    }}>
+                      <span style={{ fontSize: 11, color: TEAL }}>Revisit — <b style={{ color: t.text, fontWeight: 600 }}>{form.name}</b></span>
+                      <button type="button" onClick={clearSelection} style={{ background: 'none', border: 'none', color: AMBER, cursor: 'pointer', fontSize: 11, fontFamily: 'inherit' }}>Cancel</button>
+                    </div>
+                  )}
+
+                  <div className="cq-register-grid">
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <FieldLabel t={t}>Full name *</FieldLabel>
+                      <input value={form.name} placeholder="e.g. Priya Nair" style={inputSx}
+                        onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                        onKeyDown={e => e.key === 'Enter' && addPatient()} />
+                    </div>
+                    <div>
+                      <FieldLabel t={t}>Age</FieldLabel>
+                      <input type="number" value={form.age} placeholder="25" style={inputSx}
+                        onChange={e => setForm(f => ({ ...f, age: e.target.value }))} />
+                    </div>
+                    <div>
+                      <FieldLabel t={t}>Gender</FieldLabel>
+                      <select value={form.gender} style={selectSx} onChange={e => setForm(f => ({ ...f, gender: e.target.value }))}>
+                        <option value="">Select</option>
+                        <option>Male</option><option>Female</option><option>Other</option>
+                      </select>
+                    </div>
+                    <div>
+                      <FieldLabel t={t}>Phone</FieldLabel>
+                      <input value={form.phone} placeholder="98765 43210" style={inputSx}
+                        onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} />
+                    </div>
+                    <div>
+                      <FieldLabel t={t}>Blood group</FieldLabel>
+                      <select value={form.blood} style={selectSx} onChange={e => setForm(f => ({ ...f, blood: e.target.value }))}>
+                        <option value="">Unknown</option>
+                        {['A+','A-','B+','B-','O+','O-','AB+','AB-'].map(g => <option key={g}>{g}</option>)}
+                      </select>
+                    </div>
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <FieldLabel t={t}>Chief complaint</FieldLabel>
+                      <textarea rows={2} value={form.complaint} placeholder="e.g. Fever and cough since 2 days" style={{ ...inputSx, resize: 'vertical' }}
+                        onChange={e => setForm(f => ({ ...f, complaint: e.target.value }))} />
+                    </div>
+                    <div>
+                      <FieldLabel t={t}>Fee (₹)</FieldLabel>
+                      <input type="number" value={form.fee} placeholder="300" style={inputSx}
+                        onChange={e => setForm(f => ({ ...f, fee: e.target.value }))} />
+                    </div>
+                    <div>
+                      <FieldLabel t={t}>Mode</FieldLabel>
+                      <select value={form.payMode} style={selectSx} onChange={e => setForm(f => ({ ...f, payMode: e.target.value }))}>
+                        <option>Cash</option><option>UPI</option><option>Card</option>
+                      </select>
                     </div>
                   </div>
-                  <button className="remove-btn" type="button"
-                    onClick={() => removeFromQueue(p.id, p.patientId)}>✕</button>
-                </div>
-              );
-            }) : <div className="empty-state">Queue is empty</div>}
-          </div>
-        </div>
- 
-        {/* ── RIGHT ── */}
-        <div className="right-panel">
-          <div className="panel-tabs">
-            {['overview', 'payments', 'archive'].map((tab) => (
-              <button key={tab} type="button"
-                className={`panel-tab${activeTab === tab ? ' active' : ''}`}
-                onClick={() => setTab(tab)}>
-                {tab.charAt(0).toUpperCase() + tab.slice(1)}
-              </button>
-            ))}
-          </div>
- 
-          {/* OVERVIEW */}
-          {activeTab === 'overview' && (
-            <>
-              <div className="stats-grid">
-                <div className="stat-card"><div className="stat-val teal">{status.seenCount}</div><div className="stat-label">Archived today</div></div>
-                <div className="stat-card"><div className="stat-val">{queue.length}</div><div className="stat-label">Waiting</div></div>
-                <div className="stat-card"><div className="stat-val amber">{queue.length ? `${queue.length * ra}m` : '—'}</div><div className="stat-label">Est. wait</div></div>
-                <div className="stat-card"><div className="stat-val">₹{revenue}</div><div className="stat-label">Revenue</div></div>
+
+                  <button
+                    type="button"
+                    onClick={addPatient}
+                    style={{
+                      marginTop: 12, width: '100%', padding: '11px 0',
+                      background: TEAL_G, border: 'none', borderRadius: 10,
+                      color: '#fff', fontWeight: 700, fontSize: 12, cursor: 'pointer',
+                      fontFamily: 'inherit', letterSpacing: 0.3,
+                      transition: 'opacity 0.2s, transform 0.15s',
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 7,
+                    }}
+                    onMouseEnter={e => { e.currentTarget.style.opacity = '0.88'; e.currentTarget.style.transform = 'scale(1.005)'; }}
+                    onMouseLeave={e => { e.currentTarget.style.opacity = '1'; e.currentTarget.style.transform = 'scale(1)'; }}
+                  >
+                    <i className="ti ti-plus" style={{ fontSize: 14 }} aria-hidden="true" /> Add to queue
+                  </button>
+                </>
+              )}
+            </Card>
+
+            {/* Consultation time */}
+            <Card t={t}>
+              <CardTitle style={{ fontSize: 13 }}>Consultation time</CardTitle>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+                <span style={{ fontSize: 10, color: t.muted, flexShrink: 0, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.8 }}>Baseline</span>
+                <input
+                  type="range" min="2" max="30" step="1" value={status.avgTime}
+                  onChange={e => updateAvg(e.target.value)}
+                  style={{ flex: 1, accentColor: TEAL }}
+                />
+                <span style={{ fontSize: 13, fontWeight: 700, color: TEAL, minWidth: 48, textAlign: 'right' }}>{status.avgTime} min</span>
               </div>
-              <div className="card">
-                <div className="card-title">Today's patients</div>
-                {entries.length ? (
-                  <table className="status-table">
-                    <thead>
-                      <tr>
-                        {['Token','Name','Age/Sex','Complaint','Status','Payment','Actions'].map((h) => (
-                          <th key={h}>{h}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {entries.map(([id, p]) => {
-                        const { text, css } = statusLabel(p);
-                        return (
-                          <tr key={id}>
-                            <td>{tkn(p.token)}</td>
-                            <td className="fw-500">{p.name}</td>
-                            <td className="muted">{p.age || '—'}/{(p.gender || '—').charAt(0)}</td>
-                            <td className="muted truncate">{p.complaint || '—'}</td>
-                            <td><span className={`status-badge ${css}`}>{text}</span></td>
-                            <td><span className={`status-badge ${p.paid ? 'paid' : 'pending'}`}>{p.paid ? 'Paid' : 'Pending'}</span></td>
-                            <td>
-                              {/* Allow Entry: only when CALLED */}
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                <span style={{ fontSize: 10, color: t.muted, letterSpacing: 0.6, textTransform: 'uppercase', fontWeight: 600 }}>Last 10 sessions</span>
+                <span style={{
+                  background: t.tealDim, border: `1px solid rgba(27,171,139,0.18)`,
+                  borderRadius: 50, padding: '2px 9px', fontSize: 10, fontWeight: 700, color: TEAL,
+                }}>Avg: {ra} min</span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 3, height: `${SPARK_H}px` }}>
+                {history.length === 0 ? (
+                  <div style={{ fontSize: 10, color: t.muted, alignSelf: 'center' }}>No sessions yet</div>
+                ) : history.map((v, i) => {
+                  const isLast = i === history.length - 1;
+                  const h = barHeight(v);
+                  return (
+                    <div
+                      key={i}
+                      title={`${v} min`}
+                      style={{
+                        flex: 1, borderRadius: 3, height: h,
+                        background: isLast ? TEAL : (isDark ? 'rgba(27,171,139,0.22)' : 'rgba(27,171,139,0.18)'),
+                        transition: 'height 0.35s ease',
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </Card>
+
+            {/* Waiting queue */}
+            <Card t={t}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                <CardTitle style={{ marginBottom: 0 }}>Waiting queue</CardTitle>
+                <span style={{
+                  background: queue.length > 0 ? t.tealDim : t.surface2,
+                  border: `1px solid ${queue.length > 0 ? 'rgba(27,171,139,0.22)' : t.border}`,
+                  borderRadius: 50, padding: '2px 10px', fontSize: 10, fontWeight: 600,
+                  color: queue.length > 0 ? TEAL : t.muted,
+                }}>
+                  {queue.length} waiting
+                </span>
+              </div>
+
+              {queue.length ? queue.map((p, i) => {
+                const pat = allPatients[p.patientId] || {};
+                return (
+                  <div
+                    key={p.id}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 10,
+                      padding: '10px 11px', borderRadius: 10, marginBottom: 6,
+                      background: i === 0 ? 'rgba(27,171,139,0.07)' : t.surface,
+                      border: `1px solid ${i === 0 ? 'rgba(27,171,139,0.18)' : t.border}`,
+                      transition: 'background 0.15s',
+                      animation: 'fadeSlideIn 0.25s ease forwards',
+                    }}
+                  >
+                    <div style={{
+                      width: 34, height: 34, borderRadius: 8, flexShrink: 0,
+                      background: i === 0 ? TEAL : t.surface2,
+                      border: `1px solid ${i === 0 ? 'transparent' : t.border}`,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 10, fontWeight: 700,
+                      color: i === 0 ? '#fff' : t.muted,
+                    }}>{tkn(p.token)}</div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 12, color: t.text }}>{p.name}</div>
+                      <div style={{ fontSize: 10, color: t.muted, marginTop: 1, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                        {i === 0 && <span style={{ background: TEAL, color: '#fff', borderRadius: 50, padding: '1px 6px', fontSize: 9, fontWeight: 700, letterSpacing: 0.4 }}>NEXT</span>}
+                        {pat.age && <span>{pat.age}y {pat.gender || ''}</span>}
+                        <span>~{(i + 1) * ra}m</span>
+                        {pat.complaint && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 80 }}>· {pat.complaint}</span>}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeFromQueue(p.id, p.patientId)}
+                      style={{ background: 'none', border: 'none', color: 'rgba(200,60,60,0.35)', fontSize: 14, cursor: 'pointer', padding: 4, lineHeight: 1, transition: 'color 0.15s' }}
+                      onMouseEnter={e => e.currentTarget.style.color = '#e05555'}
+                      onMouseLeave={e => e.currentTarget.style.color = 'rgba(200,60,60,0.35)'}
+                      aria-label="Remove from queue"
+                    >
+                      <i className="ti ti-x" style={{ fontSize: 13 }} aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              }) : (
+                <div style={{ textAlign: 'center', padding: '24px 0', color: t.muted, fontSize: 12 }}>Queue is empty</div>
+              )}
+            </Card>
+          </div>
+
+          {/* ════════════════════════════════
+              CENTRE COLUMN
+          ════════════════════════════════ */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+
+            {/* Stat bento row */}
+            <div className="cq-stat-grid" style={{ gap: 10 }}>
+              {statTiles.map((s, i) => (
+                <Card key={i} t={t} style={{ padding: '16px 18px', textAlign: 'center' }}>
+                  <div style={{ fontSize: 28, fontWeight: 800, letterSpacing: -0.8, color: s.color, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>{s.val}</div>
+                  <div style={{ fontSize: 10, color: t.muted, marginTop: 5, fontWeight: 600, letterSpacing: 0.5, textTransform: 'uppercase' }}>{s.label}</div>
+                </Card>
+              ))}
+            </div>
+
+            {/* Tab bar */}
+            <div style={{ display: 'flex', gap: 5 }}>
+              {['overview', 'payments', 'archive'].map(tab => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setTab(tab)}
+                  style={{
+                    padding: '7px 18px', borderRadius: 50, fontSize: 10, fontWeight: 700,
+                    letterSpacing: 0.9, textTransform: 'uppercase', cursor: 'pointer',
+                    fontFamily: 'inherit',
+                    background: activeTab === tab ? TEAL : t.surface,
+                    border: `1px solid ${activeTab === tab ? TEAL : t.border}`,
+                    color: activeTab === tab ? '#fff' : t.muted,
+                    transition: 'all 0.18s',
+                  }}
+                >{tab}</button>
+              ))}
+            </div>
+
+            {/* ── OVERVIEW TAB ── */}
+            {activeTab === 'overview' && (
+              <Card t={t} style={{ padding: 0 }}>
+                <div style={{ padding: '18px 22px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <CardTitle style={{ marginBottom: 0 }}>Today's patients</CardTitle>
+                  <span style={{ fontSize: 10, color: t.muted, fontWeight: 600 }}>
+                    {todaysEntries.length} registered
+                  </span>
+                </div>
+                {todaysEntries.length > 0 ? (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                      <thead>
+                        <tr style={{ borderBottom: `1px solid ${t.border}` }}>
+                          {['Token','Name','Age / Sex','Complaint','Status','Payment','Action'].map(h => (
+                            <th key={h} style={{
+                              padding: '8px 16px', textAlign: 'left',
+                              fontSize: 10, fontWeight: 700, letterSpacing: 0.9,
+                              color: t.muted, textTransform: 'uppercase', whiteSpace: 'nowrap',
+                            }}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {todaysEntries.map(([id, p]) => (
+                          <tr
+                            key={id}
+                            style={{ borderBottom: `1px solid ${t.border}`, transition: 'background 0.12s', cursor: 'default' }}
+                            onMouseEnter={e => e.currentTarget.style.background = t.surface2}
+                            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+                          >
+                            <td style={{ padding: '11px 16px', fontWeight: 700, color: TEAL, fontSize: 11 }}>{tkn(p.token)}</td>
+                            <td style={{ padding: '11px 16px', fontWeight: 600, color: t.text, whiteSpace: 'nowrap' }}>{p.name}</td>
+                            <td style={{ padding: '11px 16px', color: t.muted }}>{p.age || '—'} / {(p.gender || '—').charAt(0)}</td>
+                            <td style={{ padding: '11px 16px', color: t.muted, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.complaint || '—'}</td>
+                            <td style={{ padding: '11px 16px' }}><StatusBadge status={p.status} /></td>
+                            <td style={{ padding: '11px 16px' }}>
+                              <span style={{
+                                background: p.paid ? 'rgba(27,171,139,0.09)' : 'rgba(217,119,6,0.09)',
+                                color: p.paid ? TEAL : AMBER,
+                                padding: '3px 9px', borderRadius: 50, fontSize: 10, fontWeight: 700,
+                              }}>{p.paid ? `Paid ₹${p.fee || 0}` : `Pending ₹${p.fee || 0}`}</span>
+                            </td>
+                            <td style={{ padding: '11px 16px', whiteSpace: 'nowrap' }}>
                               {p.status === STATUS.CALLED && (
-                                <button className="action-btn admit" type="button" onClick={() => allowEntry(id)}>
-                                  Allow Entry
-                                </button>
+                                <button type="button" onClick={() => allowEntry(id)} style={{
+                                  background: t.tealDim, border: `1px solid rgba(27,171,139,0.22)`,
+                                  borderRadius: 7, color: TEAL, fontSize: 10, fontWeight: 700,
+                                  padding: '4px 11px', cursor: 'pointer', fontFamily: 'inherit',
+                                  transition: 'background 0.12s',
+                                }}
+                                  onMouseEnter={e => e.currentTarget.style.background = 'rgba(27,171,139,0.18)'}
+                                  onMouseLeave={e => e.currentTarget.style.background = t.tealDim}
+                                >Allow entry</button>
                               )}
-                              {/* Archive: only when DONE */}
                               {p.status === STATUS.DONE && (
-                                <button className="action-btn archive" type="button" onClick={() => archiveSession(id, p)}>
-                                  Finish Session
-                                </button>
+                                <button type="button" onClick={() => archiveSession(id, p)} style={{
+                                  background: t.surface2, border: `1px solid ${t.border}`,
+                                  borderRadius: 7, color: t.muted, fontSize: 10, fontWeight: 600,
+                                  padding: '4px 11px', cursor: 'pointer', fontFamily: 'inherit',
+                                  transition: 'background 0.12s',
+                                }}
+                                  onMouseEnter={e => e.currentTarget.style.background = t.tealDim}
+                                  onMouseLeave={e => e.currentTarget.style.background = t.surface2}
+                                >Finish</button>
+                              )}
+                              {!p.paid && (p.status === STATUS.DONE || p.status === STATUS.ARCHIVED || p.status === STATUS.CONSULTING) && (
+                                <button type="button" onClick={() => markPaid(id)} style={{
+                                  background: 'rgba(217,119,6,0.09)', border: `1px solid rgba(217,119,6,0.22)`,
+                                  borderRadius: 7, color: AMBER, fontSize: 10, fontWeight: 700,
+                                  padding: '4px 11px', cursor: 'pointer', fontFamily: 'inherit',
+                                  marginLeft: p.status === STATUS.DONE ? 6 : 0,
+                                  transition: 'background 0.12s',
+                                }}
+                                  onMouseEnter={e => e.currentTarget.style.background = 'rgba(217,119,6,0.18)'}
+                                  onMouseLeave={e => e.currentTarget.style.background = 'rgba(217,119,6,0.09)'}
+                                >Mark paid</button>
+                              )}
+                              {(p.status === STATUS.WAITING || p.status === STATUS.CALLED) && !p.paid && (
+                                <button type="button" onClick={() => markPaid(id)} style={{
+                                  background: 'rgba(217,119,6,0.09)', border: `1px solid rgba(217,119,6,0.22)`,
+                                  borderRadius: 7, color: AMBER, fontSize: 10, fontWeight: 700,
+                                  padding: '4px 11px', cursor: 'pointer', fontFamily: 'inherit',
+                                  marginLeft: p.status === STATUS.CALLED ? 6 : 0,
+                                  transition: 'background 0.12s',
+                                }}>Mark paid</button>
                               )}
                             </td>
                           </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                ) : <div className="empty-state">No patients today</div>}
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div style={{ textAlign: 'center', padding: '40px 0', color: t.muted, fontSize: 12 }}>
+                    No patients registered {new Date(selectedDate).toDateString() === new Date().toDateString() ? 'today' : 'on this date'}
+                  </div>
+                )}
+              </Card>
+            )}
+
+            {/* ── PAYMENTS TAB ── */}
+            {activeTab === 'payments' && (
+              <>
+                {/* Summary strip */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
+                  {[
+                    { label: 'Total revenue', val: `₹${revenue}`, color: TEAL },
+                    { label: 'Paid',          val: paidCount,      color: TEAL },
+                    { label: 'Pending',       val: pendingCount,   color: AMBER },
+                  ].map(({ label, val, color }) => (
+                    <Card key={label} t={t} style={{ padding: '14px 18px', textAlign: 'center' }}>
+                      <div style={{ fontSize: 22, fontWeight: 800, color, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums' }}>{val}</div>
+                      <div style={{ fontSize: 10, color: t.muted, marginTop: 4, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5 }}>{label}</div>
+                    </Card>
+                  ))}
+                </div>
+
+                {todaysEntries.length > 0 ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 10 }}>
+                    {todaysEntries.map(([id, p]) => (
+                      <Card key={id} t={t}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: 13, color: t.text }}>{p.name}</div>
+                            <div style={{ fontSize: 10, color: t.muted, marginTop: 2 }}>{tkn(p.token)} · {fmtT(p.addedAt)}</div>
+                          </div>
+                          <span style={{
+                            background: p.paid ? 'rgba(27,171,139,0.09)' : 'rgba(217,119,6,0.09)',
+                            color: p.paid ? TEAL : AMBER,
+                            padding: '3px 10px', borderRadius: 50, fontSize: 10, fontWeight: 700,
+                          }}>{p.paid ? 'Paid' : 'Pending'}</span>
+                        </div>
+                        <div style={{ borderTop: `1px solid ${t.border}`, paddingTop: 10 }}>
+                          {[['Fee', `₹${p.fee || 0}`], ['Mode', p.payMode || 'Cash'], ['Status', p.status || 'Waiting']].map(([k, v]) => (
+                            <div key={k} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', fontSize: 12, color: t.muted }}>
+                              <span>{k}</span>
+                              <span style={{ color: t.text, fontWeight: 500 }}>{v}</span>
+                            </div>
+                          ))}
+                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '7px 0 0', fontSize: 13, fontWeight: 700, borderTop: `1px solid ${t.border}`, marginTop: 4 }}>
+                            <span style={{ color: t.muted }}>Total</span>
+                            <span style={{ color: TEAL }}>₹{p.fee || 0}</span>
+                          </div>
+                          <div style={{ marginTop: 10 }}>
+                            {p.paid
+                              ? <button type="button" disabled style={{ width: '100%', padding: '8px 0', background: 'transparent', border: `1px solid ${t.border}`, borderRadius: 9, color: t.muted, fontSize: 11, fontWeight: 500, cursor: 'default', fontFamily: 'inherit' }}>
+                                  Paid {p.paidAt ? `at ${fmtT(p.paidAt)}` : ''}
+                                </button>
+                              : <button type="button" onClick={() => markPaid(id)} style={{
+                                  width: '100%', padding: '8px 0',
+                                  background: TEAL_G, border: 'none', borderRadius: 9,
+                                  color: '#fff', fontSize: 12, fontWeight: 700,
+                                  cursor: 'pointer', fontFamily: 'inherit',
+                                  transition: 'opacity 0.2s',
+                                }}
+                                  onMouseEnter={e => e.currentTarget.style.opacity = '0.85'}
+                                  onMouseLeave={e => e.currentTarget.style.opacity = '1'}
+                                >Mark as paid</button>
+                            }
+                          </div>
+                        </div>
+                      </Card>
+                    ))}
+                  </div>
+                ) : (
+                  <Card t={t}>
+                    <div style={{ textAlign: 'center', padding: '40px 0', color: t.muted, fontSize: 12 }}>
+                      No patients registered {new Date(selectedDate).toDateString() === new Date().toDateString() ? 'today' : 'on this date'}
+                    </div>
+                  </Card>
+                )}
+              </>
+            )}
+
+            {/* ── ARCHIVE TAB ── */}
+            {activeTab === 'archive' && (
+              <Card t={t}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                  <CardTitle style={{ marginBottom: 0, fontSize: 13 }}>Archived sessions</CardTitle>
+                  <span style={{
+                    background: todaysDone.length > 0 ? t.tealDim : t.surface2,
+                    border: `1px solid ${todaysDone.length > 0 ? 'rgba(27,171,139,0.22)' : t.border}`,
+                    borderRadius: 50, padding: '2px 10px', fontSize: 10, fontWeight: 600,
+                    color: todaysDone.length > 0 ? TEAL : t.muted,
+                  }}>
+                    {todaysDone.length} sessions
+                  </span>
+                </div>
+
+                {/* Duration summary */}
+                {todaysDone.length > 0 && (
+                  <div style={{
+                    display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8,
+                    marginBottom: 16, padding: '12px 14px',
+                    background: t.surface2, borderRadius: 10,
+                    border: `1px solid ${t.border}`,
+                  }}>
+                    {[
+                      { label: 'Sessions', val: todaysDone.length },
+                      { label: 'Avg duration', val: `${Math.round(todaysDone.reduce((s, d) => s + d.duration, 0) / todaysDone.length)} min` },
+                      { label: 'Total time', val: `${todaysDone.reduce((s, d) => s + d.duration, 0)} min` },
+                    ].map(({ label, val }) => (
+                      <div key={label} style={{ textAlign: 'center' }}>
+                        <div style={{ fontSize: 16, fontWeight: 700, color: TEAL }}>{val}</div>
+                        <div style={{ fontSize: 9, color: t.muted, fontWeight: 600, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 2 }}>{label}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {todaysDone.length > 0 ? [...todaysDone].reverse().map((d, i) => (
+                  <div
+                    key={`${d.token}-${d.time}-${i}`}
+                    style={{
+                      display: 'flex', alignItems: 'center', gap: 10,
+                      padding: '10px 0',
+                      borderBottom: i < todaysDone.length - 1 ? `1px solid ${t.border}` : 'none',
+                      animation: 'fadeSlideIn 0.25s ease forwards',
+                    }}
+                  >
+                    <div style={{
+                      width: 34, height: 34, borderRadius: 8,
+                      background: t.surface2, border: `1px solid ${t.border}`,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      fontSize: 10, fontWeight: 700, color: t.muted, flexShrink: 0,
+                    }}>{tkn(d.token)}</div>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 600, fontSize: 12, color: t.text }}>{d.name}</div>
+                      <div style={{ fontSize: 10, color: t.muted, marginTop: 2 }}>{fmtT(d.time)}</div>
+                    </div>
+                    <span style={{
+                      background: t.tealDim, border: `1px solid rgba(27,171,139,0.16)`,
+                      borderRadius: 50, padding: '2px 11px', fontSize: 11, fontWeight: 600, color: TEAL,
+                    }}>{d.duration} min</span>
+                  </div>
+                )) : (
+                  <div style={{ textAlign: 'center', padding: '28px 0', color: t.muted, fontSize: 12 }}>
+                    No archived sessions {new Date(selectedDate).toDateString() === new Date().toDateString() ? 'yet today' : 'on this date'}
+                  </div>
+                )}
+              </Card>
+            )}
+          </div>
+
+          <div className="cq-right-sidebar">
+            <ClockWidget clock={clock} selectedDate={selectedDate} onDateChange={setSelectedDate} t={t} />
+
+            {/* Mini revenue card */}
+            <Card t={t} style={{ padding: '16px 18px' }}>
+              <Label>Revenue · {new Date(selectedDate).toDateString() === new Date().toDateString() ? 'today' : new Date(selectedDate).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</Label>
+              <div style={{ fontSize: 30, fontWeight: 800, color: TEAL, letterSpacing: -0.8, lineHeight: 1, marginTop: 7, fontVariantNumeric: 'tabular-nums' }}>
+                ₹{revenue}
               </div>
-            </>
-          )}
- 
-          {/* PAYMENTS */}
-          {activeTab === 'payments' && (
-            <div className="card">
-              <div className="card-title">Payment collection</div>
-              {entries.length ? entries.map(([id, p]) => (
-                <div key={id} className="payment-card">
-                  <div className="payment-header">
-                    <div>
-                      <div className="payment-name">{p.name}</div>
-                      <div className="payment-token">{tkn(p.token)} · {fmtT(p.addedAt)} · <span className={`status-badge ${statusLabel(p).css}`} style={{ fontSize: 10 }}>{statusLabel(p).text}</span></div>
-                    </div>
-                    <span className={`status-badge ${p.paid ? 'paid' : 'pending'}`}>{p.paid ? 'Paid' : 'Pending'}</span>
-                  </div>
-                  <div className="payment-body">
-                    <div className="payment-row"><span>Fee</span><span>₹{p.fee || 0}</span></div>
-                    <div className="payment-row"><span>Mode</span><span>{p.payMode || 'Cash'}</span></div>
-                    <div className="payment-row total"><span>Total</span><span>₹{p.fee || 0}</span></div>
-                    <div style={{ marginTop: 10, display: 'flex', justifyContent: 'flex-end' }}>
-                      {p.paid
-                        ? <button className="pay-btn already-paid" type="button" disabled>✓ Paid {p.paidAt ? `at ${fmtT(p.paidAt)}` : ''}</button>
-                        : <button className="pay-btn mark-paid" type="button" onClick={() => markPaid(id)}>Mark as paid</button>}
-                    </div>
-                  </div>
+              <div style={{ fontSize: 11, color: t.muted, marginTop: 5 }}>
+                {paidCount} paid · {pendingCount} pending
+              </div>
+              {todaysEntries.length > 0 && (
+                <div style={{ marginTop: 10, height: 3, borderRadius: 99, background: t.surface2, overflow: 'hidden' }}>
+                  <div style={{
+                    height: '100%', borderRadius: 99, background: TEAL_G,
+                    width: `${Math.round((paidCount / todaysEntries.length) * 100)}%`,
+                    transition: 'width 0.5s ease',
+                  }} />
                 </div>
-              )) : <div className="empty-state">No patients registered</div>}
-            </div>
-          )}
- 
-          {/* ARCHIVE LOG */}
-          {activeTab === 'archive' && (
-            <div className="card">
-              <div className="card-title">Archived sessions today</div>
-              {status.done?.length ? [...status.done].reverse().map((d) => (
-                <div key={`${d.token}-${d.time}`} className="done-item">
-                  <span className="done-token">{tkn(d.token)}</span>
-                  <span className="done-name">{d.name}</span>
-                  <span className="done-dur">{d.duration}min</span>
-                  <span className="done-time">{fmtT(d.time)}</span>
-                </div>
-              )) : <div className="empty-state">No archived sessions yet</div>}
-            </div>
-          )}
+              )}
+            </Card>
+
+            {/* Display board shortcut */}
+            <Card t={t} style={{ padding: '16px 18px' }}>
+              <Label>Quick links</Label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
+                {[
+                  { icon: 'ti-layout-dashboard', label: 'Display board', action: () => window.open('/patient-display', '_blank') },
+                  { icon: 'ti-chart-bar',         label: 'Analytics',     action: () => navigate('/analytics') },
+                ].map(({ icon, label, action }) => (
+                  <button key={label} type="button" onClick={action} style={{
+                    display: 'flex', alignItems: 'center', gap: 9,
+                    padding: '9px 11px', borderRadius: 9,
+                    background: t.surface2, border: `1px solid ${t.border}`,
+                    color: t.text, fontSize: 12, fontWeight: 500,
+                    cursor: 'pointer', fontFamily: 'inherit',
+                    transition: 'background 0.12s, border-color 0.12s',
+                    textAlign: 'left', width: '100%',
+                  }}
+                    onMouseEnter={e => { e.currentTarget.style.background = t.tealDim; e.currentTarget.style.borderColor = 'rgba(27,171,139,0.22)'; }}
+                    onMouseLeave={e => { e.currentTarget.style.background = t.surface2; e.currentTarget.style.borderColor = t.border; }}
+                  >
+                    <i className={`ti ${icon}`} style={{ fontSize: 15, color: TEAL }} aria-hidden="true" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </Card>
+          </div>
+
         </div>
       </div>
- 
-      {toast && <div className="toast-wrap"><div className={`toast ${toast.type}`}>{toast.msg}</div></div>}
+
+      {/* ── Toast ── */}
+      {toast && (
+        <div style={{ position: 'fixed', bottom: 20, right: 20, zIndex: 200, animation: 'toastIn 0.25s ease' }}>
+          <div style={{
+            background: isDark ? (toast.type === 'warn' ? '#1e1200' : '#071811') : '#fff',
+            border: `1px solid ${toast.type === 'warn' ? 'rgba(217,119,6,0.35)' : 'rgba(27,171,139,0.35)'}`,
+            borderRadius: 12, padding: '11px 18px',
+            color: toast.type === 'warn' ? AMBER : TEAL,
+            fontSize: 12, fontWeight: 600,
+            backdropFilter: 'blur(16px)',
+            display: 'flex', alignItems: 'center', gap: 9,
+            boxShadow: '0 6px 24px rgba(0,0,0,0.15)',
+          }}>
+            <i className={`ti ${toast.type === 'warn' ? 'ti-alert-triangle' : 'ti-check'}`} style={{ fontSize: 15 }} aria-hidden="true" />
+            {toast.msg}
+          </div>
+        </div>
+      )}
     </div>
   );
+}
+
+/* ── Topbar button helper ── */
+function TopbarBtn({ icon, label, onClick, t }) {
+  return (
+    <button type="button" onClick={onClick} style={{
+      display: 'flex', alignItems: 'center', gap: 5,
+      padding: '6px 13px', borderRadius: 50,
+      border: `1px solid ${t.border}`,
+      background: t.surface,
+      color: t.linkColor,
+      fontSize: 11, fontWeight: 600, cursor: 'pointer',
+      fontFamily: 'inherit', transition: 'background 0.2s',
+    }}
+      onMouseEnter={e => e.currentTarget.style.background = t.surface2}
+      onMouseLeave={e => e.currentTarget.style.background = t.surface}
+    >
+      <i className={`ti ${icon}`} style={{ fontSize: 13 }} aria-hidden="true" />
+      {label}
+    </button>
+  );
+}
+
+/* ── Field label ── */
+function FieldLabel({ children, t }) {
+  return (
+    <label style={{
+      fontSize: 10, color: t.muted, fontWeight: 600,
+      letterSpacing: 0.8, display: 'block', marginBottom: 4,
+      textTransform: 'uppercase',
+    }}>{children}</label>
+  );
+}
+
+/* ── Global CSS ── */
+function globalCSS(isDark, t) {
+  return `
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+    @import url('https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css');
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; }
+
+    @keyframes pingAnim {
+      0%   { transform: scale(1);   opacity: 0.4; }
+      80%  { transform: scale(2.1); opacity: 0; }
+      100% { transform: scale(2.1); opacity: 0; }
+    }
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(5px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(10px) scale(0.97); }
+      to   { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    input[type=range] { -webkit-appearance: none; appearance: none; height: 3px; border-radius: 3px; background: rgba(27,171,139,0.16); }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px; height: 16px; border-radius: 50%;
+      background: ${TEAL}; margin-top: -6px; cursor: pointer;
+      border: 2px solid ${isDark ? '#0D1B2A' : '#fff'};
+      box-shadow: 0 0 0 3px rgba(27,171,139,0.16);
+    }
+    input[type=date]::-webkit-calendar-picker-indicator {
+      filter: ${isDark ? 'invert(1) opacity(0.35)' : 'opacity(0.4)'};
+      cursor: pointer;
+    }
+    select option { background: ${isDark ? '#172434' : '#fff'}; color: ${isDark ? '#fff' : '#111827'}; }
+    input::placeholder { color: ${t.muted}; }
+    textarea::placeholder { color: ${t.muted}; }
+    textarea { font-family: inherit; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+    }
+
+    /* ── Responsive layout ── */
+    .cq-topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .cq-topbar-display { display: flex; }
+
+    .cq-bento {
+      display: grid;
+      grid-template-columns: 308px 1fr 228px;
+      gap: 16px;
+      align-items: start;
+    }
+    .cq-right-sidebar { display: flex; flex-direction: column; gap: 12px; }
+    .cq-stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .cq-register-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    /* Prevent horizontal scroll on small screens */
+    html, body { width: 100%; overflow-x: hidden; }
+
+    /* ≤1280px: collapse right sidebar into centre column */
+    @media (max-width: 1280px) {
+      .cq-bento { grid-template-columns: 300px 1fr; }
+      .cq-right-sidebar { display: none; }
+    }
+
+    /* ≤900px: stack left + centre */
+    @media (max-width: 900px) {
+      .cq-bento { grid-template-columns: 1fr !important; gap: 12px; }
+      table { display: block; overflow-x: auto; white-space: nowrap; }
+    }
+
+    /* ≤600px: phone layout */
+    @media (max-width: 600px) {
+      .cq-topbar-display { display: none !important; }
+      .cq-right-sidebar { display: none !important; }
+
+      header {
+        flex-wrap: wrap;
+        height: auto;
+        padding: 10px 12px;
+        gap: 8px;
+      }
+
+      .cq-topbar-right {
+        width: 100%;
+        justify-content: space-between;
+        flex-wrap: wrap;
+      }
+
+      .cq-stat-grid { grid-template-columns: repeat(2, 1fr) !important; }
+      .cq-register-grid { grid-template-columns: 1fr !important; }
+
+      input, select, textarea, button {
+        font-size: 14px !important;
+      }
+      button { min-height: 38px; }
+    }
+
+    /* ≤420px: very small phones */
+    @media (max-width: 420px) {
+      .cq-stat-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+    }
+  `;
 }

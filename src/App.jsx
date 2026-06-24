@@ -9,6 +9,7 @@ import ReceptionistPage from './pages/ReceptionistPage';
 import DoctorPage from './pages/DoctorPage';
 import PatientPage from './pages/PatientPage';
 import PatientDisplayPage from './pages/PatientDisplayPage';
+import AnalyticsPage from './pages/AnalyticsPage';
 
 const AuthContext = createContext({ user: null, role: null, loading: true });
 export const useAuth = () => useContext(AuthContext);
@@ -67,6 +68,14 @@ export default function App() {
           element={
             <RequireAuth role="receptionist">
               <ReceptionistPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/analytics"
+          element={
+            <RequireAuth role="receptionist">
+              <AnalyticsPage />
             </RequireAuth>
           }
         />

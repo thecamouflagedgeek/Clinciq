@@ -4,12 +4,15 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "node backend/dev.js",
+    "dev:frontend": "node backend/frontendDev.js",
+    "dev:backend": "node backend/server.js",
+    "build": "node backend/buildFrontend.js",
     "preview": "vite preview"
   },
   "dependencies": {
     "firebase": "^10.12.2",
+    "framer-motion": "^12.40.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.16.0"
