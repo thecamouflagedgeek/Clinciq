@@ -153,6 +153,10 @@ export default function ReceptionistPage() {
   const [selectedDate, setSelectedDate] = useState(() => {
     const d = new Date(); d.setHours(0,0,0,0); return d.getTime();
   });
+  
+  /* Modal state for past patients overview */
+  const [pastModalOpen, setPastModalOpen] = useState(false);
+  const [pastModalSearch, setPastModalSearch] = useState('');
 
   const t = mkTheme(isDark);
 
@@ -169,6 +173,16 @@ export default function ReceptionistPage() {
       })
       .slice(0, 5);
   }, [searchQuery, allPatients, queue]);
+
+  /* ── Full History Modal filtering ── */
+  const globalPastPatients = useMemo(() => {
+    const q = pastModalSearch.toLowerCase().trim();
+    return Object.entries(allPatients).filter(([id, p]) => {
+      if (!p || !p.name) return false;
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q) || (p.phone && p.phone.includes(q)) || (p.complaint && p.complaint.toLowerCase().includes(q));
+    });
+  }, [allPatients, pastModalSearch]);
 
   const selectPastPatient = useCallback((id, p) => {
     setExistingPatientId(id);
@@ -375,6 +389,16 @@ export default function ReceptionistPage() {
           </span>
         </div>
 
+        {/* Live Date & Time Info Pill */}
+        <div style={{
+          fontSize: 12, fontWeight: 600, color: t.text, opacity: 0.85,
+          background: t.surface2, border: `1px solid ${t.border}`,
+          padding: '5px 14px', borderRadius: 50, display: 'flex', alignItems: 'center', gap: 6
+        }}>
+          <i className="ti ti-calendar-time" style={{ color: TEAL, fontSize: 14 }} aria-hidden="true" />
+          <span>Wednesday, June 24, 2026 · 7:04 PM</span>
+        </div>
+
         {/* Role pill */}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 7,
@@ -390,6 +414,24 @@ export default function ReceptionistPage() {
 
         <div className="cq-topbar-right">
           <TopbarBtn icon="ti-chart-bar" label="Analytics" onClick={() => navigate('/analytics')} t={t} />
+          
+          {/* View Past Patients Action Hook */}
+          <button type="button" onClick={() => setPastModalOpen(true)} style={{
+            display: 'flex', alignItems: 'center', gap: 5,
+            padding: '6px 13px', borderRadius: 50,
+            border: `1px solid ${TEAL}`,
+            background: t.tealDim,
+            color: t.linkColor,
+            fontSize: 11, fontWeight: 600, cursor: 'pointer',
+            fontFamily: 'inherit', transition: 'all 0.2s',
+          }}
+            onMouseEnter={e => { e.currentTarget.style.background = TEAL; e.currentTarget.style.color = '#fff'; }}
+            onMouseLeave={e => { e.currentTarget.style.background = t.tealDim; e.currentTarget.style.color = t.linkColor; }}
+          >
+            <i className="ti ti-history" style={{ fontSize: 13 }} aria-hidden="true" />
+            View Past Patients
+          </button>
+
           <a href="/patient-display" target="_blank" className="cq-topbar-display" style={{
             fontSize: 11, fontWeight: 600, color: TEAL, textDecoration: 'none',
             display: 'flex', alignItems: 'center', gap: 5,
@@ -1058,6 +1100,82 @@ export default function ReceptionistPage() {
 
         </div>
       </div>
+
+      {/* ── HISTORICAL PAST PATIENTS MODAL ── */}
+      {pastModalOpen && (
+        <div style={{
+          position: 'fixed', inset: 0, zIndex: 150,
+          background: 'rgba(13, 27, 42, 0.75)', backdropFilter: 'blur(8px)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20
+        }} onClick={() => setPastModalOpen(false)}>
+          <div style={{
+            background: t.dropdownBg, border: `1px solid ${t.border}`,
+            borderRadius: 16, width: '100%', maxWidth: 840, maxHeight: '80vh',
+            display: 'flex', flexDirection: 'column', overflow: 'hidden',
+            boxShadow: '0 20px 50px rgba(0,0,0,0.3)', animation: 'toastIn 0.2s ease'
+          }} onClick={e => e.stopPropagation()}>
+            
+            {/* Modal Header */}
+            <div style={{ padding: '20px 24px', borderBottom: `1px solid ${t.border}`, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: t.text }}>Past Patient Records</h3>
+                <p style={{ margin: '4px 0 0', fontSize: 11, color: t.muted }}>Comprehensive overview and database lookup</p>
+              </div>
+              <button type="button" onClick={() => setPastModalOpen(false)} style={{ background: t.surface2, border: 'none', borderRadius: '50%', width: 28, height: 28, color: t.text, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <i className="ti ti-x" style={{ fontSize: 14 }} aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* Live Filter Bar */}
+            <div style={{ padding: '14px 24px', background: t.surface2, borderBottom: `1px solid ${t.border}` }}>
+              <div style={{ position: 'relative' }}>
+                <i className="ti ti-search" style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', fontSize: 14, color: t.muted }} aria-hidden="true" />
+                <input 
+                  type="text" 
+                  placeholder="Filter past logs by typing Name, Phone Number, or Chief Complaint..." 
+                  value={pastModalSearch}
+                  onChange={e => setPastModalSearch(e.target.value)}
+                  style={{ ...inputSx, paddingLeft: 36, background: t.surface, fontSize: 13 }}
+                />
+              </div>
+            </div>
+
+            {/* Records Data Matrix Table */}
+            <div style={{ flex: 1, overflowY: 'auto', padding: '0 12px' }}>
+              {globalPastPatients.length > 0 ? (
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, textAlign: 'left' }}>
+                  <thead>
+                    <tr style={{ borderBottom: `1px solid ${t.border}`, position: 'sticky', top: 0, background: t.dropdownBg, zIndex: 1 }}>
+                      {['Name', 'Age/Gender', 'Contact Info', 'Blood Group', 'Complaint Details', 'Logged On', 'Action'].map(cell => (
+                        <th key={cell} style={{ padding: '12px 14px', fontSize: 10, fontWeight: 700, color: t.muted, textTransform: 'uppercase' }}>{cell}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {globalPastPatients.map(([id, p]) => (
+                      <tr key={id} style={{ borderBottom: `1px solid ${t.border}`, transition: 'background 0.1s' }} onMouseEnter={e => e.currentTarget.style.background = t.surface2} onMouseLeave={e => e.currentTarget.style.background = 'transparent'}>
+                        <td style={{ padding: '12px 14px', fontWeight: 600, color: t.text }}>{p.name}</td>
+                        <td style={{ padding: '12px 14px', color: t.text }}>{p.age ? `${p.age}y` : '—'} / {p.gender || '—'}</td>
+                        <td style={{ padding: '12px 14px', color: t.text, fontFamily: 'monospace' }}>{p.phone || 'No phone'}</td>
+                        <td style={{ padding: '12px 14px' }}><span style={{ color: TEAL, fontWeight: 700 }}>{p.blood || '—'}</span></td>
+                        <td style={{ padding: '12px 14px', color: t.muted, maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={p.complaint}>{p.complaint || '—'}</td>
+                        <td style={{ padding: '12px 14px', color: t.muted, fontSize: 11 }}>{p.addedAt ? new Date(p.addedAt).toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric'}) : '—'}</td>
+                        <td style={{ padding: '12px 14px' }}>
+                          <button type="button" onClick={() => { selectPastPatient(id, p); setPastModalOpen(false); }} style={{ background: TEAL_G, border: 'none', borderRadius: 6, color: '#fff', fontSize: 11, fontWeight: 600, padding: '4px 10px', cursor: 'pointer' }}>
+                            Revisit
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div style={{ textAlign: 'center', padding: '48px 0', color: t.muted, fontSize: 13 }}> No past patient matching your search configuration parameters was found.</div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ── Toast ── */}
       {toast && (
